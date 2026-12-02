@@ -1,6 +1,8 @@
 
 
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from collections import Counter
 
 
 PRODUCT_CATALOG = {
@@ -214,26 +216,51 @@ RAW_ORDERS = [
 
 
 class Order:
-    def __init__(self, order_id, status, tags, customer, items):
+    def __init__(self, order_id: int, customer_id: int, customer_name: str, email: str | None, country: str, status: str, items: list, tags: tuple):
         if type(order_id) != int:
-            raise ValueError("order_id must be int", order_id)
+            raise OrderValidationError("invalid_order_id","order_id: must be int")
+        if type(customer_id) != int:
+            raise OrderValidationError("invalid_customer_id", "customer_id: must be int")
+        if not isinstance(customer_name, str) or not customer_name.strip():
+            raise OrderValidationError("invalid_customer_name", "customer_name: must be str and cannot be empty")
+        if not isinstance(email, str) and email is not None:
+            raise OrderValidationError("invalid_email", "email: email must be str or None")
+        if not isinstance(country, str) or not country.strip():
+            raise OrderValidationError("invalid_country", "country: must be str and cannot be empty")
         if not isinstance(status, str):
-            raise ValueError("status must be text: %s", status)
+            raise OrderValidationError("invalid_status","status: must be text")
         if status not in {"paid", "pending", "cancelled"}:
-            raise ValueError("wrong status: %s", status)
-        if not isinstance(customer, dict) or len(customer) == 0:
-            raise TypeError("customer must be dict and cannot be empty: %s", customer)
+            raise OrderValidationError("invalid_status",f"status: wrong status: {status}")
         if not isinstance(items, list) or items == []:
-            raise TypeError("items must be list and cannot be empty: %s", items)
+            raise OrderValidationError("invalid_items", "items: must be list and cannot be empty")
 
         self.order_id = order_id
+        self.customer_id = customer_id
+        self.customer_name = customer_name
+        self.email = email
+        self.country = country
         self.status = status
         self.tags = tags
-        self.customer = customer
         self.items = items
 
 
-def normalize_order(raw_order: dict) -> Order:
+    def is_paid(self):
+        if self.status == "paid":
+            return True
+        return False
+
+
+    def get_total_grosze
+
+
+class OrderValidationError(ValueError):
+    def __init__(self, code: str, detail: str) -> None:
+        super().__init__(f"{code}: {detail}")
+        self.code = code
+        self.detail = detail
+
+
+def normalize_order(raw_order: dict) -> dict:
     raw_order_id  = raw_order.get("order_id")
     if type(raw_order_id) == int:
         order_id = raw_order_id
@@ -242,18 +269,20 @@ def normalize_order(raw_order: dict) -> Order:
         if raw_order_id.isascii() and raw_order_id.isdigit():
             order_id = int(raw_order_id)
         else:
-            raise ValueError("wrong text type: %s", raw_order_id)
+            raise OrderValidationError("invalid_order_id", "order_id: text must be ascii digit")
     else:
-        raise ValueError("order_id needs to be int or ascii digit text: %s", raw_order_id)
+        raise OrderValidationError("invalid_order_id", "order_id: needs to be int or ascii digit str")
 
     status = raw_order.get("status")
     if not isinstance(status, str) or not status.strip():
-        raise ValueError(f"status must be str and cannot be empty: {status!r}")
+        raise OrderValidationError("invalid_status", "status: must be str and cannot be empty")
     clean_status = status.strip().lower()
+    if clean_status not in {"paid", "pending", "cancelled"}:
+        raise OrderValidationError("invalid_status", "status: status must be paid, pending or cancelled")
 
     customer = raw_order["customer"]
     if not isinstance(customer, dict) or len(customer) == 0:
-        raise ValueError("customer needs to be dict and cannot be empty: %s", customer)
+        raise OrderValidationError("invalid_customer", "customer: needs to be dict and cannot be empty")
 
     customer_id = customer.get("customer_id")
     if type(customer_id) == int:
@@ -261,24 +290,26 @@ def normalize_order(raw_order: dict) -> Order:
     elif isinstance(customer_id, str):
         customer_id = customer_id.strip()
         if customer_id.isascii() and customer_id.isdigit():
-            customer_id = customer_id
+            customer_id = int(customer_id)
+        else:
+            raise OrderValidationError("invalid_customer_id", "customer_id: text must be ascii digit")
     else:
-        raise TypeError("customer_id needs to be int or ascii digit: %s", customer["customer_id"])
+        raise OrderValidationError("invalid_customer_id","customer_id: needs to be int or ascii digit")
 
     name = customer.get("name")
     if not isinstance(name, str) or not name.strip():
-        raise ValueError("name needs to be str and cannot be empty: %s", name)
+        raise OrderValidationError("invalid_name", "name: needs to be str and cannot be empty")
     clean_name = name.strip()
 
     country = customer.get("country")
     if not isinstance(country, str) and country is not None:
-        raise TypeError("country needs to be str or None: %s", country)
+        raise OrderValidationError("country needs to be str or None: %s", country)
     if country is None or not country.strip():
         country = "UNKNOWN"
     else:
         country = country.strip().upper()
     if country not in {"PL", "DE", "FR", "ES", "UNKNOWN"}:
-        raise ValueError("wrong country: %s", country)
+        raise OrderValidationError("invalid_country", "country: wrong country")
 
     email = customer.get("email")
     if email is None or not email.strip():
@@ -288,21 +319,21 @@ def normalize_order(raw_order: dict) -> Order:
 
     items = raw_order.get("items", [])
     if not isinstance(items, list) or items == []:
-        raise TypeError("items needs to be list[dict] and cannot be empty: %s", items)
+        raise OrderValidationError("invalid_items", "items: needs to be list and cannot be empty")
 
     clean_items = []
     for item in items:
         if not isinstance(item, dict):
-            raise TypeError("item needs to be dict")
+            raise OrderValidationError("invalid_item", "item: needs to be dict")
 
         sku = item.get("sku")
         if not isinstance(sku, str):
-            raise ValueError("sku needs to be str")
+            raise OrderValidationError("invalid_sku", "sku: needs to be str")
         clean_sku = sku.strip().upper()
         if clean_sku in PRODUCT_CATALOG:
             clean_sku = PRODUCT_CATALOG[clean_sku]
         else:
-            raise ValueError("wrong sku")
+            raise OrderValidationError("invalid_sku", "sku: wrong sku")
 
         quantity = item.get("quantity")
         if type(quantity) == int:
@@ -312,21 +343,74 @@ def normalize_order(raw_order: dict) -> Order:
             if quantity.isascii() and quantity.isdigit():
                 clean_quantity = int(quantity)
                 if not clean_quantity > 0 and clean_quantity <= 1000:
-                    raise ValueError("quantity must be positive and cannot be above 1000: %s", quantity)
+                    raise OrderValidationError("invalid_quantity", "quantity: must be positive and cannot be above 1000")
             else:
-                raise ValueError("wrong text type")
+                raise OrderValidationError("invalid_quantity", "quantity: must be ascii digit text")
         else:
-            raise TypeError("quantity needs to be int or ascii digit text: %s", quantity)
+            raise OrderValidationError("invalid_quantity", "quantity: needs to be int or ascii digit text")
+
         unit_price = item.get("unit_price")
+        if not isinstance(unit_price, str) or not unit_price.strip():
+            raise OrderValidationError(
+                "invalid_unit_price",
+                "unit_price: must be str and cannot be empty"
+            )
+        striped_unit_price = unit_price.strip()
+        sep = "." if "." in striped_unit_price else ("," if "," in striped_unit_price else None)
+        if sep is None:
+            if not striped_unit_price.isascii() or not striped_unit_price.isdigit():
+                raise OrderValidationError("invalid_unit_price", "unit_price: must be ascii digit")
+            unit_price_pln = Decimal(striped_unit_price)
+            if not unit_price_pln.is_finite() or not (0 <= unit_price_pln <= 1_000_000):
+                raise OrderValidationError("invalid_unit_price", "unit_price: must be finite, non-negative and under 1_000_000")
+            if not unit_price_pln == unit_price_pln.quantize(Decimal("0.01")):
+                raise OrderValidationError("invalid_unit_price", "unit_price: fraction smaller than a grosz is not allowed")
+            unit_price_grosze = int(unit_price_pln * 100)
+        else:
+            parts = striped_unit_price.split(sep)
+            if len(parts) != 2:
+                raise OrderValidationError("invalid_unit_price", "unit_price: only one separator allowed")
+            before, after = parts
+            if not before or not after:
+                raise OrderValidationError("invalid_unit_price", "unit_price: before and after sep cannot be empty")
+            elif not before.isascii() or not before.isdigit():
+                raise OrderValidationError("invalid_unit_price", "unit_price: before sep must be ascii digit text")
+            elif not after.isascii() or not after.isdigit():
+                raise OrderValidationError("invalid_unit_price", "unit_price: after sep must be ascii digit text")
+            unit_price_pln = Decimal(striped_unit_price.replace(sep, "."))
+            if not unit_price_pln.is_finite() or not (0 <= unit_price_pln <= 1_000_000):
+                raise OrderValidationError("invalid_unit_price", "unit_price: must be finite, non-negative and under 1_000_000")
+            if not unit_price_pln == unit_price_pln.quantize(Decimal("0.01")):
+                raise OrderValidationError("invalid_unit_price", "unit_price: fraction smaller than a grosz is not allowed")
+            unit_price_grosze = int(unit_price_pln * 100)
+        clean_unit_price = unit_price_grosze
 
         clean_item = {
             "sku": clean_sku,
-            "quantity": quantity,
-            "unit_price": unit_price,
+            "quantity": clean_quantity,
+            "unit_price_grosze": clean_unit_price,
+            "product_name": clean_sku[0],
+            "category": clean_sku[1],
+            "line_total_grosze": clean_quantity * clean_unit_price  ,
         }
         clean_items.append(clean_item)
 
     tags = raw_order.get("tags")
+    if not isinstance(tags, str) and tags is not None:
+        raise OrderValidationError("invalid_tags", "tags: needs to be str or None")
+    if tags is not None:
+        tags = tags.split(",")
+        seen_tags = set()
+        for tag in tags:
+            tag = tag.strip().lower()
+            if not tag:
+                continue
+            seen_tags.add(tag)
+        clean_tags = tuple(sorted(seen_tags))
+    else:
+        clean_tags = tuple()
+
+
 
     clean_customer = {
         "customer_id": customer_id,
@@ -335,29 +419,69 @@ def normalize_order(raw_order: dict) -> Order:
         "email": email,
     }
 
-    return Order(order_id, clean_status, tags, clean_customer, clean_items)
+    clean_order = {
+        "order_id": order_id,
+        "status": clean_status,
+        "tags": clean_tags,
+        "customer": clean_customer,
+        "items": clean_items,
+    }
+
+    return clean_order
 
 
-def transform_orders(raw_orders: list[dict]) -> tuple[list[Order], list[dict]]:
+def transform_orders(raw_orders: list[dict]) -> tuple[list[dict], list[dict]]:
     clean = []
     rejected = []
-    seen_ids = set()
+    orders = []
 
     for position, raw_order in enumerate(raw_orders, start=1):
         try:
             clean_order = normalize_order(raw_order)
-            if clean_order.order_id in seen_ids:
-                raise ValueError(f"Duplicated id: {clean_order.order_id}")
-            clean.append(clean_order)
-        except (ValueError, TypeError) as exc_info:
+        except OrderValidationError as exc_info:
             rejected.append({
-                "position": position,
-                "raw_order_id":raw_order.get("order_id"),
-                "reason": str(exc_info),
+                "record_number": position,
+                "raw_order":raw_order.copy(),
+                "reason": exc_info.code,
+                "detail": exc_info.detail
             })
+            continue
+        orders.append((position, raw_order, clean_order))
 
-        seen_ids.add(clean_order.order_id)
+    counts = Counter(clean_order["order_id"] for _, _, clean_order in orders)
+
+    for position, raw_order, order in orders:
+        if counts[order["order_id"]] == 1:
+            clean.append(order)
+        else:
+            rejected.append({
+                "record_number": position,
+                "raw_order": raw_order.copy(),
+                "reason": "duplicate_id",
+                "detail": f"Duplicated_id: {order["order_id"]}",
+            })
 
     return clean, rejected
 
 clean, rejected = transform_orders(RAW_ORDERS)
+
+
+def transform_orders_to_object(clean_orders: list[dict]) -> list[Order]:
+    objects = []
+    for order in clean_orders:
+        order_id = order["order_id"]
+        customer = order["customer"]
+        customer_id = customer["customer_id"]
+        customer_name = customer["name"]
+        email = customer["email"]
+        country = customer["country"]
+        status = order["status"]
+        items = order["items"]
+        tags = order["tags"]
+
+        object = Order(order_id, customer_id, customer_name, email, country, status, items, tags)
+        objects.append(object)
+
+    return objects
+
+obj_orders = transform_orders_to_object(clean)
