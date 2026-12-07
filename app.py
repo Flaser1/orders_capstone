@@ -7,6 +7,7 @@ from dotenv import dotenv_values, load_dotenv
 import logging
 from pathlib import Path
 import os
+from copy import deepcopy
 
 
 PRODUCT_CATALOG = {
@@ -571,7 +572,7 @@ def transform_orders(raw_orders: list[dict], catalog: dict) -> tuple[list[dict],
         except OrderValidationError as exc_info:
             rejected.append({
                 "record_number": position,
-                "raw_order":raw_order.copy(),
+                "raw_order": deepcopy(raw_order),
                 "reason": exc_info.code,
                 "detail": exc_info.detail
             })
@@ -586,7 +587,7 @@ def transform_orders(raw_orders: list[dict], catalog: dict) -> tuple[list[dict],
         else:
             rejected.append({
                 "record_number": position,
-                "raw_order": raw_order.copy(),
+                "raw_order": deepcopy(raw_order),
                 "reason": "duplicate_id",
                 "detail": f"Duplicated_id: {order["order_id"]}",
             })
@@ -615,16 +616,17 @@ def build_orders_obj(clean_orders: list[dict]) -> list[Order]:
 
 def selected_paid_orders(clean_orders: list[Order]) -> list[Order]:
     paid_orders = [order for order in clean_orders if order.is_paid()]
-
     return paid_orders
 
 
-def summarize_by_country(paid_orders: list[Order]) -> dict:
+def summarize_by_country(paid_orders: list[Order], countries: dict) -> dict:
     summary_by_country = {}
     customer_ids_by_country = {}
 
     for order in paid_orders:
         country = order.country
+        if country not in countries:
+            continue
         customer_id = order.customer_id
         if country not in summary_by_country:
             summary_by_country[country] = {
@@ -695,14 +697,14 @@ def summarize_by_tag(paid_orders: list[Order]) -> dict:
     return dict(sorted(summary_by_tag.items()))
 
 
-def build_summary(clean_orders: list[Order], rejected_orders: list[dict], high_value_grosze: int) -> dict:
+def build_summary(clean_orders: list[Order], rejected_orders: list[dict], high_value_grosze: int, countries: set) -> dict:
     paid_orders = selected_paid_orders(clean_orders)
     paid_orders_units = 0
     paid_revenue_grosze = 0
     valid_order_ids = [order.order_id for order in clean_orders]
     selected_order_ids = []
     high_value_order_ids = []
-    paid_by_country = summarize_by_country(paid_orders)
+    paid_by_country = summarize_by_country(paid_orders, countries)
     paid_by_product = summarize_by_product(paid_orders)
     paid_by_tag = summarize_by_tag(paid_orders)
 
@@ -737,7 +739,7 @@ def run_pipeline(raw_orders: list[dict], catalog: dict, config) -> dict:
     clean, rejected = transform_orders(raw_orders, catalog)
     clean_obj_orders = build_orders_obj(clean)
     paid_orders = selected_paid_orders(clean_obj_orders)
-    summary = build_summary(clean_obj_orders, rejected, config.high_value_grosze)
+    summary = build_summary(clean_obj_orders, rejected, config.high_value_grosze, config.countries)
 
     return summary
 
