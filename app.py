@@ -7,6 +7,7 @@ from dotenv import dotenv_values, load_dotenv
 import logging
 from pathlib import Path
 import os
+from copy import deepcopy
 
 
 PRODUCT_CATALOG = {
@@ -219,7 +220,7 @@ RAW_ORDERS = [
 ]
 
 def ingest(raw_orders: list[dict]) -> list[dict]:
-    orders = raw_orders.copy()
+    orders = deepcopy(raw_orders)
     return orders
 
 
@@ -248,9 +249,10 @@ def get_params(params: str) -> set:
     return countries_params
 
 
-def load_config() -> PipelineConfig:
-    base_dir = Path(__file__).resolve().parent
-    load_dotenv(base_dir / ".env")
+def load_config(env_path: Path | None = None) -> PipelineConfig:
+    if env_path is None:
+        env_path = Path(__file__).resolve().parent / ".env"
+    load_dotenv(env_path)
 
     raw_countries = get_values(os.environ, "REPORT_COUNTRIES")
     countries =  get_params(raw_countries)
@@ -347,6 +349,8 @@ def parse_int(raw_value: object) -> int:
             raise OrderValidationError("invalid_value", "value: text must be ascii digit")
     else:
         raise OrderValidationError("invalid_value", "value: needs to be int or ascii digit str")
+    if not 0 < value <= 1_000_000_000:
+        raise OrderValidationError("invalid_value", "value: needs to be above 0 and under 1 000 000 000")
     return value
 
 
@@ -571,7 +575,7 @@ def transform_orders(raw_orders: list[dict], catalog: dict) -> tuple[list[dict],
         except OrderValidationError as exc_info:
             rejected.append({
                 "record_number": position,
-                "raw_order":raw_order.copy(),
+                "raw_order": deepcopy(raw_order),
                 "reason": exc_info.code,
                 "detail": exc_info.detail
             })
@@ -586,7 +590,7 @@ def transform_orders(raw_orders: list[dict], catalog: dict) -> tuple[list[dict],
         else:
             rejected.append({
                 "record_number": position,
-                "raw_order": raw_order.copy(),
+                "raw_order": deepcopy(raw_order),
                 "reason": "duplicate_id",
                 "detail": f"Duplicated_id: {order["order_id"]}",
             })
@@ -613,9 +617,8 @@ def build_orders_obj(clean_orders: list[dict]) -> list[Order]:
     return objects
 
 
-def selected_paid_orders(clean_orders: list[Order]) -> list[Order]:
-    paid_orders = [order for order in clean_orders if order.is_paid()]
-
+def selected_paid_orders(clean_orders: list[Order], countries: set) -> list[Order]:
+    paid_orders = [order for order in clean_orders if order.country in countries and order.is_paid()]
     return paid_orders
 
 
@@ -695,8 +698,8 @@ def summarize_by_tag(paid_orders: list[Order]) -> dict:
     return dict(sorted(summary_by_tag.items()))
 
 
-def build_summary(clean_orders: list[Order], rejected_orders: list[dict], high_value_grosze: int) -> dict:
-    paid_orders = selected_paid_orders(clean_orders)
+def build_summary(clean_orders: list[Order], rejected_orders: list[dict], high_value_grosze: int, countries: set) -> dict:
+    paid_orders = selected_paid_orders(clean_orders, countries)
     paid_orders_units = 0
     paid_revenue_grosze = 0
     valid_order_ids = [order.order_id for order in clean_orders]
@@ -736,23 +739,28 @@ def build_summary(clean_orders: list[Order], rejected_orders: list[dict], high_v
 def run_pipeline(raw_orders: list[dict], catalog: dict, config) -> dict:
     clean, rejected = transform_orders(raw_orders, catalog)
     clean_obj_orders = build_orders_obj(clean)
-    paid_orders = selected_paid_orders(clean_obj_orders)
-    summary = build_summary(clean_obj_orders, rejected, config.high_value_grosze)
+    paid_orders = selected_paid_orders(clean_obj_orders, config.countries)
+    summary = build_summary(clean_obj_orders, rejected, config.high_value_grosze, config.countries)
 
     return summary
-
-
-def configure_logging():
-    pass
 
 
 def main():
     raw_orders = ingest(RAW_ORDERS)
     config = load_config()
+    log_level = config.log_level
+    logging.basicConfig(
+        level=log_level,
+        force=True
+    )
+    logger = logging.getLogger("orders_capstone_logger")
 
     summary = run_pipeline(raw_orders, PRODUCT_CATALOG, config)
     for key, value in summary.items():
-        print(key, value)
+        logger.info("%s", (key, value))
+
+
+
 
 
 if __name__ == "__main__":
