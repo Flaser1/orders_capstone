@@ -395,6 +395,76 @@ def parse_money_grosze(raw_unit_price: object) -> int:
     return clean_unit_price
 
 
+def parse_text_or_none(raw_value: object) -> str | None:
+    if not isinstance(raw_value, str) and raw_value is not None:
+        raise OrderValidationError("invalid_value", "value: needs to be str or None")
+    return raw_value
+
+
+def normalize_quantity(raw_quantity: object) -> int:
+    try:
+        quantity = parse_int(raw_quantity)
+    except OrderValidationError:
+        raise OrderValidationError("invalid_items", "quantity: needs to be int or ascii digit text")
+    if not 0 < quantity <= 1000:
+        raise OrderValidationError("invalid_items", "quantity: must be positive and cannot be above 1000")
+    return quantity
+
+
+def normalize_status(raw_status: object) -> str:
+    try:
+        status = parse_text(raw_status)
+    except OrderValidationError:
+        raise OrderValidationError("invalid_status", "status: must be str and cannot be empty")
+    clean_status = status.lower()
+    if clean_status not in {"paid", "pending", "cancelled"}:
+        raise OrderValidationError("invalid_status", "status: status must be paid, pending or cancelled")
+    return clean_status
+
+
+def normalize_country(raw_country: object) -> str:
+    try:
+        country = parse_text_or_none(raw_country)
+    except OrderValidationError:
+        raise OrderValidationError("invalid_customer","country: needs to be str or None")
+    if country is None or not country.strip():
+        country = "UNKNOWN"
+    else:
+        country = country.strip().upper()
+    if country not in {"PL", "DE", "FR", "ES", "UNKNOWN"}:
+        raise OrderValidationError("invalid_customer", "country: wrong country")
+    return country
+
+
+def normalize_email(raw_email: object) -> str | None:
+    try:
+        email = parse_text_or_none(raw_email)
+    except OrderValidationError:
+        raise OrderValidationError("invalid_customer", "email: must be str or None")
+    if email is None or not email.strip():
+        clean_email = None
+    else:
+        clean_email = email.strip().lower()
+    return clean_email
+
+
+def normalize_tags(raw_tags: object) -> tuple:
+    if not isinstance(raw_tags, str) and raw_tags is not None:
+        raise OrderValidationError("invalid_tags", "tags: needs to be str or None")
+    if raw_tags is not None:
+        tags = raw_tags.split(",")
+        seen_tags = set()
+        for tag in tags:
+            tag = tag.strip().lower()
+            if not tag:
+                continue
+            seen_tags.add(tag)
+        clean_tags = tuple(sorted(seen_tags))
+    else:
+        clean_tags = tuple()
+    return clean_tags
+
+
 def normalize_order(raw_order: dict, catalog: dict) -> dict:
     raw_order_id  = raw_order.get("order_id")
     try:
@@ -403,13 +473,7 @@ def normalize_order(raw_order: dict, catalog: dict) -> dict:
         raise OrderValidationError("invalid_id", "order_id:  needs to be int or ascii digit str")
 
     raw_status = raw_order.get("status")
-    try:
-        status = parse_text(raw_status)
-    except OrderValidationError:
-        raise OrderValidationError("invalid_status", "status: must be str and cannot be empty")
-    clean_status = status.lower()
-    if clean_status not in {"paid", "pending", "cancelled"}:
-        raise OrderValidationError("invalid_status", "status: status must be paid, pending or cancelled")
+    clean_status = normalize_status(raw_status)
 
     customer = raw_order["customer"]
     if not isinstance(customer, dict) or len(customer) == 0:
@@ -429,22 +493,10 @@ def normalize_order(raw_order: dict, catalog: dict) -> dict:
     clean_name = name.title()
 
     country = customer.get("country")
-    if not isinstance(country, str) and country is not None:
-        raise OrderValidationError("invalid_customer","country: needs to be str or None")
-    if country is None or not country.strip():
-        country = "UNKNOWN"
-    else:
-        country = country.strip().upper()
-    if country not in {"PL", "DE", "FR", "ES", "UNKNOWN"}:
-        raise OrderValidationError("invalid_customer", "country: wrong country")
+    clean_country = normalize_country(country)
 
     email = customer.get("email")
-    if not isinstance(email, str) and email is not None:
-        raise OrderValidationError("invalid_customer", "email: must be str or None")
-    if email is None or not email.strip():
-        email = None
-    else:
-        email = email.strip().lower()
+    clean_email = normalize_email(email)
 
     items = raw_order.get("items", [])
     if not isinstance(items, list) or items == []:
@@ -465,12 +517,7 @@ def normalize_order(raw_order: dict, catalog: dict) -> dict:
             raise OrderValidationError("invalid_items", "sku: wrong sku")
 
         raw_quantity = item.get("quantity")
-        try:
-            quantity = parse_int(raw_quantity)
-        except OrderValidationError:
-            raise OrderValidationError("invalid_items", "quantity: needs to be int or ascii digit text")
-        if not 0 < quantity <= 1000:
-            raise OrderValidationError("invalid_items", "quantity: must be positive and cannot be above 1000")
+        quantity = normalize_quantity(raw_quantity)
 
         raw_unit_price = item.get("unit_price")
         try:
@@ -493,25 +540,13 @@ def normalize_order(raw_order: dict, catalog: dict) -> dict:
         clean_items.append(clean_item)
 
     tags = raw_order.get("tags")
-    if not isinstance(tags, str) and tags is not None:
-        raise OrderValidationError("invalid_tags", "tags: needs to be str or None")
-    if tags is not None:
-        tags = tags.split(",")
-        seen_tags = set()
-        for tag in tags:
-            tag = tag.strip().lower()
-            if not tag:
-                continue
-            seen_tags.add(tag)
-        clean_tags = tuple(sorted(seen_tags))
-    else:
-        clean_tags = tuple()
+    clean_tags = normalize_tags(tags)
 
     clean_customer = {
         "customer_id": customer_id,
         "name": clean_name,
-        "country": country,
-        "email": email,
+        "country": clean_country,
+        "email": clean_email,
     }
 
     clean_order = {
