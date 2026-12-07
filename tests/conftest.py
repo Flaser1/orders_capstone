@@ -44,3 +44,18 @@ def invalid_orders():
         ]
         }
 ]
+
+
+@pytest.fixture
+def valid_env(tmp_path):
+    def write(**overwrites):
+        values = {
+            "REPORT_COUNTRIES": "PL,DE,UNKNOWN",
+            "HIGH_VALUE_THRESHOLD_GROSZE": 10000,
+            "LOG_LEVEL": "WARNING",
+        }
+        values.update(overwrites)
+        env_file = tmp_path / ".env"
+        env_file.write_text("\n".join(f"{key}={value}" for key, value in values.items()) + "\n", encoding="utf-8")
+        return env_file
+    return write

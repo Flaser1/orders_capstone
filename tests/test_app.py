@@ -2,12 +2,13 @@
 
 from copy import deepcopy
 import pytest
-from app import parse_int, parse_money_grosze, normalize_quantity, normalize_status, normalize_country, normalize_email, normalize_tags, OrderValidationError, normalize_order, PRODUCT_CATALOG, transform_orders, build_summary, build_orders_obj
+from app import parse_int, parse_money_grosze, normalize_quantity, normalize_status, normalize_country, normalize_email, normalize_tags, OrderValidationError, normalize_order, PRODUCT_CATALOG, transform_orders, build_summary, build_orders_obj, load_config, get_values
+from types import SimpleNamespace
 
 
 @pytest.mark.parametrize(
-    "value", [None, True, 3.72, "٥"],
-    ids=["missing", "bool", "float", "not_ascii"]
+    "value", [None, True, 3.72, "٥", 0],
+    ids=["missing", "bool", "float", "not_ascii", "zero"]
 )
 def test_wrong_parse_int(value):
 
@@ -19,17 +20,14 @@ def test_valid_parse_int():
     valid_int = 10
     valid_str = "72"
     leading_zero = "007"
-    zero = 0
 
     valid_int = parse_int(valid_int)
     valid_str = parse_int(valid_str)
     leading_zero = parse_int(leading_zero)
-    zero = parse_int(zero)
 
     assert valid_int == 10
     assert valid_str == 72
     assert leading_zero == 7
-    assert zero == 0
 
 
 @pytest.mark.parametrize(
@@ -330,6 +328,34 @@ def test_blank_orders():
 
     assert clean == []
     assert rejected == []
+
+
+def test_env_wins_over_environ(valid_env, monkeypatch):
+    env_file = valid_env(REPORT_COUNTRIES="FR,ES")
+    monkeypatch.setenv("REPORT_COUNTRIES", "PL")
+
+    config = load_config(env_file)
+
+    assert config.countries == {"PL"}
+
+
+def test_missing_and_empty_key_env():
+    with pytest.raises(ValueError, match="value"):
+        get_values({}, "REPORT_COUNTRIES")
+    with pytest.raises(ValueError, match="value"):
+        get_values({"REPORT_COUNTRIES": ""}, "REPORT_COUNTRIES")
+
+
+def test_unknown_report_country(raw_order):
+    unknown_report_country = deepcopy(raw_order)
+    unknown_report_country["customer"]["country"] = "ES"
+
+    clean = normalize_order(unknown_report_country, PRODUCT_CATALOG)
+    clean = build_orders_obj([clean])
+    summary = build_summary(clean, [], 10000, {"PL"})
+
+    assert len(summary["paid_by_country"]) == 0
+
 
 
 
