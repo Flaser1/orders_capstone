@@ -269,12 +269,68 @@ def test_paid_unit_price_zero_increases_counter_and_creates_group_build_summary(
 
 def test_high_value_summary(raw_order):
     under = deepcopy(raw_order)
+    under["order_id"] = 1001
     del under["items"][1]
     del under["items"][0]
     exactly = deepcopy(raw_order)
     exactly["items"][2]["unit_price"] = "10000"
     del exactly["items"][1]
     del exactly["items"][0]
+    exactly["order_id"] = 1002
+    over = deepcopy(raw_order)
+    over["order_id"] = 1003
+    zero = deepcopy(raw_order)
+    del zero["items"][2]
+    del zero["items"][1]
+    zero["order_id"] = 1004
+    zero["items"][0]["unit_price"] = "0"
+    orders = [under, exactly, over, zero]
+
+    clean, rejected = transform_orders(orders, PRODUCT_CATALOG)
+    clean = build_orders_obj(clean)
+
+    assert clean[0].is_high_value() == False
+    assert clean[1].is_high_value() == True
+    assert clean[2].is_high_value() == True
+    assert clean[3].is_high_value() == False
+
+
+def test_invalid_orders_transform_orders(invalid_orders):
+    clean, rejected = transform_orders(invalid_orders, PRODUCT_CATALOG)
+
+    assert clean == []
+    assert len(rejected) == 2
+    assert rejected[0]["reason"] == "invalid_id"
+    assert rejected[1]["reason"] == "invalid_status"
+
+
+def test_orders_without_paid_summary(raw_order):
+    raw_order1 = deepcopy(raw_order)
+    raw_order1["status"] = "cancelled"
+    raw_order2 = deepcopy(raw_order)
+    raw_order2["status"] = "cancelled"
+    raw_order2["order_id"] = 1001
+    raw_order3 = deepcopy(raw_order)
+    raw_order3["status"] = "pending"
+    raw_order3["order_id"] = 1002
+    raw_orders = [raw_order1, raw_order2, raw_order3]
+
+    clean, rejected = transform_orders(raw_orders, PRODUCT_CATALOG)
+    clean = build_orders_obj(clean)
+    summary = build_summary(clean, rejected, 10000, {"PL", "DE", "UNKNOWN"})
+
+    assert summary["selected_paid_count"] == 0
+    assert summary["valid_count"] == 3
+
+
+def test_blank_orders():
+    orders = []
+
+    clean, rejected = transform_orders(orders, PRODUCT_CATALOG)
+
+    assert clean == []
+    assert rejected == []
+
 
 
 
