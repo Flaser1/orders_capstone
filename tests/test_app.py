@@ -1,9 +1,8 @@
 
 
 from copy import deepcopy
-import pytest
-from app import parse_int, parse_money_grosze, normalize_quantity, normalize_status, normalize_country, normalize_email, normalize_tags, OrderValidationError, normalize_order, PRODUCT_CATALOG, transform_orders, build_summary, build_orders_obj, load_config, get_values
-from types import SimpleNamespace
+import pytest, subprocess, sys, os
+from app import parse_int, parse_money_grosze, normalize_quantity, normalize_status, normalize_country, normalize_email, normalize_tags, OrderValidationError, normalize_order, PRODUCT_CATALOG, transform_orders, build_summary, build_orders_obj, load_config, get_values, ingest, RAW_ORDERS, main, run_pipeline, get_countries, summarize_by_country, selected_paid_orders
 
 
 @pytest.mark.parametrize(
@@ -31,8 +30,11 @@ def test_valid_parse_int():
 
 
 @pytest.mark.parametrize(
-    "amount", [None, "", "bad", "NaN", "infinity", "-100", "1.001"],
-    ids=["missing", "empty", "not_ascii", "NaN", "infinite", "negative", "wrong"]
+    "amount", [None, "", "bad", "NaN", "infinity", "-100", "1.001",
+               "10000000","1000000.50", "1.23.0", ".5", "5.", "٥.60", "5.٥"],
+    ids=["missing", "empty", "not_ascii", "NaN", "infinite", "negative",
+        "wrong", "over", "over_with_sep", "two_separators", "empty_left_side",
+        "empty_right_side", "not_ascii_left_side", "not_ascii_right_side"]
 )
 def test_invalid_amount_parse_money_grosze(amount):
     with pytest.raises(ValueError, match="price"):
@@ -58,7 +60,7 @@ def test_valid_amount_parse_money_grosze():
 
 @pytest.mark.parametrize(
     "quantity", [0, True, 1001, "10000", 10.50],
-    ids=["under", "bool", "over", "over", "wrong_type"]
+    ids=["under", "bool", "over", "over_str", "wrong_type"]
 )
 def test_invalid_parse_quantity(quantity):
     with pytest.raises(ValueError, match="quantity"):
@@ -106,21 +108,21 @@ def test_valid_parse_status():
     "country", [1, "BG"],
     ids=["wrong type", "wrong country"]
 )
-def test_invalid_normalize_country(country):
+def test_invalid_normalize_country(country, allowed_countries):
     with pytest.raises(ValueError, match="country"):
-        normalize_country(country)
+        normalize_country(country, allowed_countries)
 
 
-def test_valid_normalize_country():
+def test_valid_normalize_country(allowed_countries):
     empty_text = ""
     missing = None
     lower = "pl"
     spaces = "  De   "
 
-    text = normalize_country(empty_text)
-    missing = normalize_country(missing)
-    lower = normalize_country(lower)
-    spaces = normalize_country(spaces)
+    text = normalize_country(empty_text, allowed_countries)
+    missing = normalize_country(missing, allowed_countries)
+    lower = normalize_country(lower, allowed_countries)
+    spaces = normalize_country(spaces, allowed_countries)
 
     assert text == "UNKNOWN"
     assert missing == "UNKNOWN"
@@ -168,11 +170,42 @@ def test_valid_normalize_tags():
     assert wrong_type == "invalid_tags"
 
 
-def test_wrong_second_position_transform_orders(raw_order):
+def test_normalize_order_invalid_customer_type(allowed_countries, raw_order):
+    invalid_order = {**raw_order, "customer": "abc"}
+    with pytest.raises(OrderValidationError, match="invalid_customer"):
+        normalize_order(invalid_order, PRODUCT_CATALOG, allowed_countries)
+
+
+def test_normalize_order_invalid_customer_name_type(raw_order, allowed_countries):
+    invalid_order = {**raw_order, "customer": {**raw_order["customer"], "name": 123}}
+    with pytest.raises(OrderValidationError, match="name"):
+        normalize_order(invalid_order, PRODUCT_CATALOG, allowed_countries)
+
+
+def test_normalize_order_invalid_customer_items_type(raw_order, allowed_countries):
+    invalid_order = {**raw_order, "items": {}}
+    with pytest.raises(OrderValidationError, match="invalid_items"):
+        normalize_order(invalid_order, PRODUCT_CATALOG, allowed_countries)
+
+
+def test_normalize_order_invalid_customer_item_type(raw_order, allowed_countries):
+    invalid_order = {**raw_order, "items": [[]]}
+    with pytest.raises(OrderValidationError, match="invalid_items"):
+        normalize_order(invalid_order, PRODUCT_CATALOG, allowed_countries)
+
+
+def test_normalize_order_invalid_customer_item_sku_type(raw_order, allowed_countries):
+    invalid_order = {**raw_order, "items": [{"sku": 123, "quantity": 2, "unit_price": "47"}]}
+    with pytest.raises(OrderValidationError, match="invalid_items"):
+        normalize_order(invalid_order, PRODUCT_CATALOG, allowed_countries)
+
+
+def test_wrong_second_position_transform_orders(raw_order, allowed_countries):
     raw_order["items"][1] = {"sku": "book", "quantity": 1000, "unit_price": 10.55}
     countries = {"PL", "DE", "UNKNOWN"}
 
-    clean, rejected = transform_orders([raw_order], PRODUCT_CATALOG)
+    clean, rejected = transform_orders([raw_order], PRODUCT_CATALOG, allowed_countries)
+    clean = build_orders_obj(clean)
     summary = build_summary(clean, rejected, 10000, countries)
 
     assert len(rejected) == 1
@@ -182,14 +215,14 @@ def test_wrong_second_position_transform_orders(raw_order):
     assert "unit_price" in summary["rejected"][0]["detail"]
 
 
-def test_same_sku_different_unit_price_transform_orders(raw_order):
+def test_same_sku_different_unit_price_transform_orders(raw_order, allowed_countries):
     countries = {"PL", "DE", "UNKNOWN"}
     raw_order["items"][1]["sku"] = "book"
     raw_order["items"][2]["sku"] = "book"
     raw_order["items"][1]["unit_price"] = "55"
     raw_order["items"][2]["unit_price"] = "67.99"
 
-    clean, rejected = transform_orders([raw_order], PRODUCT_CATALOG)
+    clean, rejected = transform_orders([raw_order], PRODUCT_CATALOG, allowed_countries)
     clean_order = build_orders_obj(clean)
     summary = build_summary(clean_order, rejected, 10000, countries)
 
@@ -198,17 +231,17 @@ def test_same_sku_different_unit_price_transform_orders(raw_order):
     assert len(raw_order["items"]) == 3
     assert summary["selected_paid_units"] == 8
     assert summary["selected_paid_revenue_grosze"] == 48_895
-    assert summary["paid_by_product"][("Python Handbook", "book")]["orders_count"] == 1
-    assert summary["paid_by_product"][("Python Handbook", "book")]["revenue_grosze"] == 48_895
-    assert summary["paid_by_product"][("Python Handbook", "book")]["units_sold"] == 8
+    assert summary["paid_by_product"]["BOOK"]["orders_count"] == 1
+    assert summary["paid_by_product"]["BOOK"]["revenue_grosze"] == 48_895
+    assert summary["paid_by_product"]["BOOK"]["units_sold"] == 8
 
 
-def test_duplicate_ids_transform_orders(raw_order):
+def test_duplicate_ids_transform_orders(raw_order, allowed_countries):
     raw_order2 = deepcopy(raw_order)
     raw_order2["status"] = "pending"
     raw_orders = [raw_order, raw_order2]
 
-    clean, rejected = transform_orders(raw_orders, PRODUCT_CATALOG)
+    clean, rejected = transform_orders(raw_orders, PRODUCT_CATALOG, allowed_countries)
 
     assert clean == []
     assert len(rejected) == 2
@@ -216,13 +249,13 @@ def test_duplicate_ids_transform_orders(raw_order):
     assert rejected[1]["reason"] == "duplicate_id"
 
 
-def test_valid_and_invalid_records_with_same_ids_transform_orders(raw_order):
+def test_valid_and_invalid_records_with_same_ids_transform_orders(raw_order, allowed_countries):
     valid = raw_order
     invalid = deepcopy(raw_order)
     invalid["status"] = "new"
     records = [invalid, valid]
 
-    clean, rejected = transform_orders(records, PRODUCT_CATALOG)
+    clean, rejected = transform_orders(records, PRODUCT_CATALOG, allowed_countries)
 
     assert len(clean) == 1
     assert len(rejected) == 1
@@ -230,7 +263,7 @@ def test_valid_and_invalid_records_with_same_ids_transform_orders(raw_order):
     assert rejected[0]["reason"] == "invalid_status"
 
 
-def test_valid_statuses_with_countries_different_than_report_countries_transform_orders(raw_order):
+def test_valid_statuses_with_countries_different_than_report_countries_transform_orders(raw_order, allowed_countries):
     raw_order1 = deepcopy(raw_order)
     raw_order1["customer"]["country"] = "ES"
     raw_order2 = deepcopy(raw_order)
@@ -243,20 +276,20 @@ def test_valid_statuses_with_countries_different_than_report_countries_transform
     raw_order3["order_id"] = 1003
     raw_orders = [raw_order1, raw_order2, raw_order3]
 
-    clean, rejected = transform_orders(raw_orders, PRODUCT_CATALOG)
+    clean, rejected = transform_orders(raw_orders, PRODUCT_CATALOG, allowed_countries)
 
     assert len(clean) == 3
     assert rejected == []
     assert raw_order3["customer"]["country"] == "ES"
 
 
-def test_paid_unit_price_zero_increases_counter_and_creates_group_build_summary(raw_order):
+def test_paid_unit_price_zero_increases_counter_and_creates_group_build_summary(raw_order, allowed_countries):
     valid = deepcopy(raw_order)
     del valid["items"][2]
     del valid["items"][1]
     valid["items"][0]["unit_price"] = "0"
 
-    clean, rejected = transform_orders([valid], PRODUCT_CATALOG)
+    clean, rejected = transform_orders([valid], PRODUCT_CATALOG, allowed_countries)
     clean = build_orders_obj(clean)
     summary = build_summary(clean, rejected, 10000, {"PL", "DE", "UNKNOWN"})
 
@@ -265,7 +298,7 @@ def test_paid_unit_price_zero_increases_counter_and_creates_group_build_summary(
     assert summary["paid_by_country"]["PL"]["orders_count"] == 1
 
 
-def test_high_value_summary(raw_order):
+def test_high_value_summary(raw_order, allowed_countries):
     under = deepcopy(raw_order)
     under["order_id"] = 1001
     del under["items"][1]
@@ -284,7 +317,7 @@ def test_high_value_summary(raw_order):
     zero["items"][0]["unit_price"] = "0"
     orders = [under, exactly, over, zero]
 
-    clean, rejected = transform_orders(orders, PRODUCT_CATALOG)
+    clean, rejected = transform_orders(orders, PRODUCT_CATALOG, allowed_countries)
     clean = build_orders_obj(clean)
 
     assert clean[0].is_high_value() == False
@@ -293,8 +326,8 @@ def test_high_value_summary(raw_order):
     assert clean[3].is_high_value() == False
 
 
-def test_invalid_orders_transform_orders(invalid_orders):
-    clean, rejected = transform_orders(invalid_orders, PRODUCT_CATALOG)
+def test_invalid_orders_transform_orders(invalid_orders, allowed_countries):
+    clean, rejected = transform_orders(invalid_orders, PRODUCT_CATALOG, allowed_countries)
 
     assert clean == []
     assert len(rejected) == 2
@@ -302,7 +335,7 @@ def test_invalid_orders_transform_orders(invalid_orders):
     assert rejected[1]["reason"] == "invalid_status"
 
 
-def test_orders_without_paid_summary(raw_order):
+def test_orders_without_paid_summary(raw_order, allowed_countries):
     raw_order1 = deepcopy(raw_order)
     raw_order1["status"] = "cancelled"
     raw_order2 = deepcopy(raw_order)
@@ -313,7 +346,7 @@ def test_orders_without_paid_summary(raw_order):
     raw_order3["order_id"] = 1002
     raw_orders = [raw_order1, raw_order2, raw_order3]
 
-    clean, rejected = transform_orders(raw_orders, PRODUCT_CATALOG)
+    clean, rejected = transform_orders(raw_orders, PRODUCT_CATALOG, allowed_countries)
     clean = build_orders_obj(clean)
     summary = build_summary(clean, rejected, 10000, {"PL", "DE", "UNKNOWN"})
 
@@ -321,10 +354,10 @@ def test_orders_without_paid_summary(raw_order):
     assert summary["valid_count"] == 3
 
 
-def test_blank_orders():
+def test_blank_orders(allowed_countries):
     orders = []
 
-    clean, rejected = transform_orders(orders, PRODUCT_CATALOG)
+    clean, rejected = transform_orders(orders, PRODUCT_CATALOG, allowed_countries)
 
     assert clean == []
     assert rejected == []
@@ -346,18 +379,167 @@ def test_missing_and_empty_key_env():
         get_values({"REPORT_COUNTRIES": ""}, "REPORT_COUNTRIES")
 
 
-def test_unknown_report_country(raw_order):
+def test_unknown_report_country(raw_order, allowed_countries):
     unknown_report_country = deepcopy(raw_order)
     unknown_report_country["customer"]["country"] = "ES"
 
-    clean = normalize_order(unknown_report_country, PRODUCT_CATALOG)
+    clean = normalize_order(unknown_report_country, PRODUCT_CATALOG, allowed_countries)
     clean = build_orders_obj([clean])
     summary = build_summary(clean, [], 10000, {"PL"})
 
     assert len(summary["paid_by_country"]) == 0
 
 
+def test_empty_country_in_report_countries(valid_env):
+    env_file = valid_env(REPORT_COUNTRIES="PL,DE,")
+
+    with pytest.raises(ValueError, match="invalid_countries"):
+        load_config(env_file)
 
 
+def test_unknown_log_level(valid_env):
+    env_file = valid_env(LOG_LEVEL="")
+
+    with pytest.raises(ValueError, match="value"):
+        load_config(env_file)
+
+
+def test_objects_and_to_dict_dont_share_mutable_fields(allowed_countries, raw_order):
+    clean, rejected = transform_orders([raw_order], PRODUCT_CATALOG, allowed_countries)
+    clean = build_orders_obj(clean)
+
+    order1 = clean[0].to_dict()
+    order1["items"].append({"sku": "book", "quantity": 10, "unit_price": "39.99"})
+    order2 = clean[0].to_dict()
+
+    assert len(order1["items"]) != len(order2["items"])
+
+
+def test_ingest_return_a_copy(raw_orders):
+    copied = ingest(raw_orders)
+
+    assert copied is not raw_orders
+    assert copied[0] is not raw_orders[0]
+
+
+def test_ingest_does_not_mutate_input(raw_orders):
+    original = deepcopy(raw_orders)
+    ingest(raw_orders)
+
+    assert raw_orders == original
+
+
+def test_app(allowed_countries):
+    raw_orders = ingest(RAW_ORDERS)
+
+    clean, rejected = transform_orders(raw_orders, PRODUCT_CATALOG, allowed_countries)
+
+    assert len(clean) + len(rejected) == 22
+    assert raw_orders is not RAW_ORDERS
+    assert len(clean) == 9
+    assert len(rejected) == 13
+    assert [(record["record_number"], record["reason"]) for record in rejected] == [
+        (11, "invalid_status"),
+        (12, "invalid_customer"),
+        (13, "invalid_items"),
+        (14, "invalid_items"),
+        (15, "invalid_items"),
+        (16, "invalid_items"),
+        (18, "invalid_status"),
+        (19, "invalid_tags"),
+        (20, "invalid_id"),
+        (21, "invalid_items"),
+        (22, "invalid_items"),
+        (1, "duplicate_id"),
+        (17, "duplicate_id"),
+    ]
+
+
+def test_import_app_has_no_side_effects(tmp_path, monkeypatch):
+    output_dir = tmp_path / "out"
+    monkeypatch.setenv("OUTPUT_DIR", str(output_dir))
+
+    result = subprocess.run(
+        [sys.executable, "-c", "import app"],
+        capture_output=True, text=True,
+        cwd="/Users/barwad/PycharmProjects/orders_capstone"
+    )
+
+    assert result.returncode == 0
+    assert result.stdout == ""
+    assert result.stderr == ""
+    assert not output_dir.exists()
+
+
+def test_main_success(tmp_path, monkeypatch):
+    monkeypatch.setenv("REPORT_COUNTRIES", "PL,DE,UNKNOWN")
+    monkeypatch.setenv("HIGH_VALUE_THRESHOLD_GROSZE", "10000")
+    monkeypatch.setenv("LOG_LEVEL", "WARNING")
+    monkeypatch.setenv("ALLOWED_COUNTRIES", "PL,DE,FR,ES,UNKNOWN")
+    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
+
+    main()
+
+    assert (tmp_path / "orders_capstone_summary.json").exists()
+
+
+def test_main_config_error(monkeypatch):
+    monkeypatch.setenv("ALLOWED_COUNTRIES", "")
+
+    with pytest.raises(SystemExit) as exc:
+        main()
+
+    assert exc.value.code == 2
+
+
+def test_main_processing_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("REPORT_COUNTRIES", "PL,DE,UNKNOWN")
+    monkeypatch.setenv("HIGH_VALUE_THRESHOLD_GROSZE", "10000")
+    monkeypatch.setenv("LOG_LEVEL", "WARNING")
+    monkeypatch.setenv("ALLOWED_COUNTRIES", "PL,DE,FR,ES,UNKNOWN")
+    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
+
+    def raise_error(*args, **kwargs):
+        raise KeyError("missing field")
+    monkeypatch.setattr("app.build_summary", raise_error)
+
+    with pytest.raises(SystemExit) as exc:
+        main()
+
+    assert exc.value.code == 3
+
+
+def test_run_pipeline_is_idempotent(valid_env):
+    env_file = valid_env()
+    config = load_config(env_file)
+    raw_orders = ingest(RAW_ORDERS)
+
+
+    summary = run_pipeline(raw_orders, PRODUCT_CATALOG, config)
+    summary2 = run_pipeline(raw_orders, PRODUCT_CATALOG, config)
+
+    assert summary is not summary2
+    assert summary["valid_count"] == 9
+    assert summary2["valid_count"] == 9
+    assert summary == summary2
+
+
+def test_get_countries_unknown_country():
+    with pytest.raises(OrderValidationError, match="invalid_countries"):
+        get_countries("PL,GB", {"PL", "DE"})
+
+
+def test_summarize_by_country_same_customer_id_and_country_counts_as_1_customer(raw_order, allowed_countries):
+    order1 = raw_order
+    order2 = {**raw_order, "order_id": 1001}
+    orders = [order1, order2]
+
+    clean, rejected = transform_orders(orders, PRODUCT_CATALOG, allowed_countries)
+    clean = build_orders_obj(clean)
+    paid_orders = selected_paid_orders(clean, {"PL", "DE"})
+    summarized = summarize_by_country(paid_orders)
+
+    assert summarized["PL"]["customers_count"] == 1
+    assert summarized["PL"]["orders_count"] == 2
 
 

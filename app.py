@@ -4,10 +4,9 @@ from dataclasses import dataclass
 from decimal import Decimal
 from collections import Counter
 from dotenv import dotenv_values, load_dotenv
-import logging
 from pathlib import Path
-import os
 from copy import deepcopy
+import json, sys, os, logging
 
 
 PRODUCT_CATALOG = {
@@ -220,15 +219,25 @@ RAW_ORDERS = [
 ]
 
 def ingest(raw_orders: list[dict]) -> list[dict]:
-    orders = deepcopy(raw_orders)
-    return orders
+    orders_copy = deepcopy(raw_orders)
+    return orders_copy
+
+
+def configure_logging(log_level: str):
+    logging.basicConfig(
+        level=log_level,
+        format="%(asctime)s %(levelname)s %(name)s - %(message)s",
+    )
+
 
 
 @dataclass(frozen=True)
 class PipelineConfig:
+    allowed_countries: set
     countries: set
     high_value_grosze: int
     log_level: str
+    output_dir: Path
 
 
 def get_values(properties: dict, key: str) -> str:
@@ -238,15 +247,24 @@ def get_values(properties: dict, key: str) -> str:
     return value.strip()
 
 
-def get_params(params: str) -> set:
-    countries_params = set()
-    sep = "." if "." in params else ("," if "," in params else None)
-    if sep is None:
-        pass
-    for param in params.split(sep):
-        countries_params.add(param)
+def get_allowed_countries(raw_countries: str) -> set:
+    allowed_countries = set()
+    for country in raw_countries.split(","):
+        if not country.strip():
+            raise OrderValidationError("invalid_countries", "country: cannot be an empty text")
+        clean_country = country.strip().upper()
+        allowed_countries.add(clean_country)
 
-    return countries_params
+    return allowed_countries
+
+
+def get_countries(raw_countries: str, allowed_countries: set) -> set:
+    countries = get_allowed_countries(raw_countries)
+    unknown = countries - allowed_countries
+    if unknown:
+        raise OrderValidationError("invalid_countries", f"country: wrong country: {sorted(unknown)}")
+
+    return countries
 
 
 def load_config(env_path: Path | None = None) -> PipelineConfig:
@@ -254,15 +272,20 @@ def load_config(env_path: Path | None = None) -> PipelineConfig:
         env_path = Path(__file__).resolve().parent / ".env"
     load_dotenv(env_path)
 
+    raw_allowed_countries = get_values(os.environ, "ALLOWED_COUNTRIES")
+    allowed_countries = get_allowed_countries(raw_allowed_countries)
     raw_countries = get_values(os.environ, "REPORT_COUNTRIES")
-    countries =  get_params(raw_countries)
+    countries =  get_countries(raw_countries, allowed_countries)
     high_value_grosze = int(get_values(os.environ, "HIGH_VALUE_THRESHOLD_GROSZE"))
-    log_level = get_values(os.environ, "LOG_LEVEL")
+    log_level = get_values(os.environ, "LOG_LEVEL").upper()
+    output_dir = get_values(os.environ, "OUTPUT_DIR")
 
     return PipelineConfig(
+        allowed_countries,
         countries,
         high_value_grosze,
         log_level,
+        env_path.parent / output_dir,
     )
 
 
@@ -319,9 +342,9 @@ class Order:
         return {
             "order_id": self.order_id,
             "status": self.status,
-            "customer": [self.customer_id, self.customer_name, self.country, self.email],
-            "items": self.items,
-            "tags": list(self.tags),
+            "customer": deepcopy([self.customer_id, self.customer_name, self.country, self.email]),
+            "items": deepcopy(self.items),
+            "tags": deepcopy(list(self.tags)),
             "total_grosze_revenue": self.get_total_grosze(),
             "total_units_count": self.get_units_count(),
         }
@@ -426,7 +449,7 @@ def normalize_status(raw_status: object) -> str:
     return clean_status
 
 
-def normalize_country(raw_country: object) -> str:
+def normalize_country(raw_country: object, allowed_countries: set) -> str:
     try:
         country = parse_text_or_none(raw_country)
     except OrderValidationError:
@@ -435,7 +458,7 @@ def normalize_country(raw_country: object) -> str:
         country = "UNKNOWN"
     else:
         country = country.strip().upper()
-    if country not in {"PL", "DE", "FR", "ES", "UNKNOWN"}:
+    if country not in allowed_countries:
         raise OrderValidationError("invalid_customer", "country: wrong country")
     return country
 
@@ -469,7 +492,7 @@ def normalize_tags(raw_tags: object) -> tuple:
     return clean_tags
 
 
-def normalize_order(raw_order: dict, catalog: dict) -> dict:
+def normalize_order(raw_order: dict, catalog: dict, allowed_countries: set) -> dict:
     raw_order_id  = raw_order.get("order_id")
     try:
         order_id = parse_int(raw_order_id)
@@ -497,7 +520,7 @@ def normalize_order(raw_order: dict, catalog: dict) -> dict:
     clean_name = name.title()
 
     country = customer.get("country")
-    clean_country = normalize_country(country)
+    clean_country = normalize_country(country, allowed_countries)
 
     email = customer.get("email")
     clean_email = normalize_email(email)
@@ -515,10 +538,10 @@ def normalize_order(raw_order: dict, catalog: dict) -> dict:
         if not isinstance(sku, str):
             raise OrderValidationError("invalid_items", "sku: needs to be str")
         clean_sku = sku.strip().upper()
-        if clean_sku in catalog:
-            clean_sku = catalog[clean_sku]
-        else:
+        if clean_sku not in catalog:
             raise OrderValidationError("invalid_items", "sku: wrong sku")
+        sku_name, sku_category = catalog[clean_sku]
+
 
         raw_quantity = item.get("quantity")
         quantity = normalize_quantity(raw_quantity)
@@ -537,8 +560,8 @@ def normalize_order(raw_order: dict, catalog: dict) -> dict:
             "sku": clean_sku,
             "quantity": quantity,
             "unit_price_grosze": unit_price_grosze,
-            "product_name": clean_sku[0],
-            "category": clean_sku[1],
+            "product_name": sku_name,
+            "category": sku_category,
             "line_total_grosze": quantity * unit_price_grosze,
         }
         clean_items.append(clean_item)
@@ -564,14 +587,14 @@ def normalize_order(raw_order: dict, catalog: dict) -> dict:
     return clean_order
 
 
-def transform_orders(raw_orders: list[dict], catalog: dict) -> tuple[list[dict], list[dict]]:
+def transform_orders(raw_orders: list[dict], catalog: dict, allowed_countries: set) -> tuple[list[dict], list[dict]]:
     clean = []
     rejected = []
     orders = []
 
     for position, raw_order in enumerate(raw_orders, start=1):
         try:
-            clean_order = normalize_order(raw_order, catalog)
+            clean_order = normalize_order(raw_order, catalog, allowed_countries)
         except OrderValidationError as exc_info:
             rejected.append({
                 "record_number": position,
@@ -654,8 +677,8 @@ def summarize_by_product(paid_orders: list[Order]) -> dict:
     for order in paid_orders:
         for item in order.items:
             product = item["sku"]
-            name = product[0]
-            category = product[1]
+            name = item["product_name"]
+            category = item["category"]
 
             if product not in summary_by_product:
                 summary_by_product[product] = {
@@ -671,9 +694,8 @@ def summarize_by_product(paid_orders: list[Order]) -> dict:
                 summary_by_product[product]["orders_count"] += 1
                 order_ids_by_product[product].add(order.order_id)
 
-            if item["sku"] == product:
-                summary_by_product[product]["units_sold"] += 1 * item["quantity"]
-                summary_by_product[product]["revenue_grosze"] += item["line_total_grosze"]
+            summary_by_product[product]["units_sold"] += item["quantity"]
+            summary_by_product[product]["revenue_grosze"] += item["line_total_grosze"]
 
     return dict(sorted(summary_by_product.items()))
 
@@ -736,10 +758,17 @@ def build_summary(clean_orders: list[Order], rejected_orders: list[dict], high_v
     return summary
 
 
+def save_summary(summary: dict, output_dir: Path) -> None:
+    output_path = output_dir / "orders_capstone_summary.json"
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with output_path.open("w", encoding="utf-8") as file:
+        json.dump(summary, file, indent=2, ensure_ascii=False, allow_nan=False)
+
+
 def run_pipeline(raw_orders: list[dict], catalog: dict, config) -> dict:
-    clean, rejected = transform_orders(raw_orders, catalog)
+    clean, rejected = transform_orders(raw_orders, catalog, config.allowed_countries)
     clean_obj_orders = build_orders_obj(clean)
-    paid_orders = selected_paid_orders(clean_obj_orders, config.countries)
     summary = build_summary(clean_obj_orders, rejected, config.high_value_grosze, config.countries)
 
     return summary
@@ -747,20 +776,23 @@ def run_pipeline(raw_orders: list[dict], catalog: dict, config) -> dict:
 
 def main():
     raw_orders = ingest(RAW_ORDERS)
-    config = load_config()
-    log_level = config.log_level
-    logging.basicConfig(
-        level=log_level,
-        force=True
-    )
-    logger = logging.getLogger("orders_capstone_logger")
+    logger = logging.getLogger("orders_capstone")
+    try:
+        config = load_config()
+        configure_logging(config.log_level)
+    except ValueError:
+        logger.error("config error")
+        sys.exit(2)
 
-    summary = run_pipeline(raw_orders, PRODUCT_CATALOG, config)
+    try:
+        summary = run_pipeline(raw_orders, PRODUCT_CATALOG, config)
+        save_summary(summary, config.output_dir)
+    except (TypeError, KeyError):
+        logger.exception("processing error")
+        sys.exit(3)
+
     for key, value in summary.items():
         logger.info("%s", (key, value))
-
-
-
 
 
 if __name__ == "__main__":
