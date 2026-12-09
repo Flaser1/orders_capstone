@@ -1,0 +1,407 @@
+{
+  "input_count": 22,
+  "valid_count": 9,
+  "rejected_count": 13,
+  "selected_paid_count": 5,
+  "excluded_valid_count": 4,
+  "selected_paid_units": 10,
+  "selected_paid_revenue_grosze": 25750,
+  "valid_order_ids": [
+    1002,
+    1003,
+    1004,
+    1005,
+    1006,
+    1007,
+    1008,
+    1009,
+    1010
+  ],
+  "selected_order_ids": [
+    1002,
+    1004,
+    1008,
+    1009,
+    1010
+  ],
+  "high_value_order_ids": [
+    1002,
+    1004,
+    1008,
+    1009,
+    1010
+  ],
+  "paid_by_country": {
+    "DE": {
+      "orders_count": 2,
+      "customers_count": 2,
+      "units_sold": 7,
+      "revenue_grosze": 20750
+    },
+    "PL": {
+      "orders_count": 1,
+      "customers_count": 1,
+      "units_sold": 1,
+      "revenue_grosze": 5000
+    },
+    "UNKNOWN": {
+      "orders_count": 2,
+      "customers_count": 2,
+      "units_sold": 2,
+      "revenue_grosze": 0
+    }
+  },
+  "paid_by_product": {
+    "BOOK": {
+      "product_name": "Python Handbook",
+      "category": "book",
+      "orders_count": 3,
+      "units_sold": 5,
+      "revenue_grosze": 10000
+    },
+    "COURSE": {
+      "product_name": "Python Course",
+      "category": "course",
+      "orders_count": 1,
+      "units_sold": 1,
+      "revenue_grosze": 12000
+    },
+    "TEMPLATE": {
+      "product_name": "ETL Template",
+      "category": "template",
+      "orders_count": 2,
+      "units_sold": 4,
+      "revenue_grosze": 3750
+    }
+  },
+  "paid_orders_by_tag": {
+    "books": {
+      "orders_count": 1
+    },
+    "free": {
+      "orders_count": 1
+    },
+    "promo": {
+      "orders_count": 2
+    },
+    "python": {
+      "orders_count": 1
+    },
+    "templates": {
+      "orders_count": 1
+    }
+  },
+  "rejected": [
+    {
+      "record_number": 11,
+      "raw_order": {
+        "order_id": 1011,
+        "status": "refunded",
+        "tags": "books",
+        "customer": {
+          "customer_id": 8,
+          "name": "Ewa Mazur",
+          "country": "PL",
+          "email": null
+        },
+        "items": [
+          {
+            "sku": "BOOK",
+            "quantity": 1,
+            "unit_price": "10"
+          }
+        ]
+      },
+      "reason": "invalid_status",
+      "detail": "status: status must be paid, pending or cancelled"
+    },
+    {
+      "record_number": 12,
+      "raw_order": {
+        "order_id": 1012,
+        "status": "paid",
+        "tags": "books",
+        "customer": {
+          "customer_id": 0,
+          "name": "Jan Nowak",
+          "country": "PL",
+          "email": null
+        },
+        "items": [
+          {
+            "sku": "BOOK",
+            "quantity": 1,
+            "unit_price": "10"
+          }
+        ]
+      },
+      "reason": "invalid_customer",
+      "detail": "customer_id: needs to be int or ascii digit str"
+    },
+    {
+      "record_number": 13,
+      "raw_order": {
+        "order_id": 1013,
+        "status": "paid",
+        "tags": "books",
+        "customer": {
+          "customer_id": 9,
+          "name": "Adam Lis",
+          "country": "DE",
+          "email": null
+        },
+        "items": [
+          {
+            "sku": "BOOK",
+            "quantity": 0,
+            "unit_price": "10"
+          }
+        ]
+      },
+      "reason": "invalid_items",
+      "detail": "quantity: needs to be int or ascii digit text"
+    },
+    {
+      "record_number": 14,
+      "raw_order": {
+        "order_id": 1014,
+        "status": "paid",
+        "tags": "books",
+        "customer": {
+          "customer_id": 10,
+          "name": "Iga Maj",
+          "country": "PL",
+          "email": null
+        },
+        "items": [
+          {
+            "sku": "BOOK",
+            "quantity": 1,
+            "unit_price": null
+          }
+        ]
+      },
+      "reason": "invalid_items",
+      "detail": "unit_price: must be str and cannot be empty"
+    },
+    {
+      "record_number": 15,
+      "raw_order": {
+        "order_id": 1015,
+        "status": "paid",
+        "tags": "promo",
+        "customer": {
+          "customer_id": 11,
+          "name": "Piotr Kot",
+          "country": "PL",
+          "email": null
+        },
+        "items": [
+          {
+            "sku": "GHOST",
+            "quantity": 1,
+            "unit_price": "10"
+          }
+        ]
+      },
+      "reason": "invalid_items",
+      "detail": "sku: wrong sku"
+    },
+    {
+      "record_number": 16,
+      "raw_order": {
+        "order_id": 1016,
+        "status": "paid",
+        "tags": "books",
+        "customer": {
+          "customer_id": 12,
+          "name": "Ala Nowak",
+          "country": "FR",
+          "email": null
+        },
+        "items": [
+          {
+            "sku": "BOOK",
+            "quantity": 1,
+            "unit_price": "1.001"
+          }
+        ]
+      },
+      "reason": "invalid_items",
+      "detail": "unit_price: fraction smaller than a grosz is not allowed"
+    },
+    {
+      "record_number": 18,
+      "raw_order": {
+        "order_id": "1002",
+        "status": "   ",
+        "tags": "promo",
+        "customer": {
+          "customer_id": 2,
+          "name": "Ben Schmidt",
+          "country": "DE",
+          "email": null
+        },
+        "items": [
+          {
+            "sku": "BOOK",
+            "quantity": 1,
+            "unit_price": "bad"
+          }
+        ]
+      },
+      "reason": "invalid_status",
+      "detail": "status: must be str and cannot be empty"
+    },
+    {
+      "record_number": 19,
+      "raw_order": {
+        "order_id": 1019,
+        "status": "paid",
+        "tags": [
+          "promo"
+        ],
+        "customer": {
+          "customer_id": 13,
+          "name": "Ula Maj",
+          "country": "PL",
+          "email": null
+        },
+        "items": [
+          {
+            "sku": "BOOK",
+            "quantity": 1,
+            "unit_price": "10"
+          }
+        ]
+      },
+      "reason": "invalid_tags",
+      "detail": "tags: needs to be str or None"
+    },
+    {
+      "record_number": 20,
+      "raw_order": {
+        "status": "paid",
+        "tags": "books",
+        "customer": {
+          "customer_id": 14,
+          "name": "Olek Lis",
+          "country": "PL",
+          "email": null
+        },
+        "items": [
+          {
+            "sku": "BOOK",
+            "quantity": 1,
+            "unit_price": "10"
+          }
+        ]
+      },
+      "reason": "invalid_id",
+      "detail": "order_id:  needs to be int or ascii digit str"
+    },
+    {
+      "record_number": 21,
+      "raw_order": {
+        "order_id": 1021,
+        "status": "paid",
+        "tags": "promo",
+        "customer": {
+          "customer_id": 15,
+          "name": "Kasia Nowak",
+          "country": "DE",
+          "email": null
+        },
+        "items": [
+          {
+            "sku": "TEMPLATE",
+            "quantity": 1,
+            "unit_price": "10"
+          },
+          {
+            "sku": "BOOK",
+            "quantity": true,
+            "unit_price": "20"
+          }
+        ]
+      },
+      "reason": "invalid_items",
+      "detail": "quantity: needs to be int or ascii digit text"
+    },
+    {
+      "record_number": 22,
+      "raw_order": {
+        "order_id": 1022,
+        "status": "paid",
+        "tags": "books",
+        "customer": {
+          "customer_id": 16,
+          "name": "Marek Maj",
+          "country": "PL",
+          "email": null
+        },
+        "items": [
+          {
+            "sku": "BOOK",
+            "quantity": 1,
+            "unit_price": "NaN"
+          }
+        ]
+      },
+      "reason": "invalid_items",
+      "detail": "unit_price: must be ascii digit"
+    },
+    {
+      "record_number": 1,
+      "raw_order": {
+        "order_id": " 1001 ",
+        "status": " PAID ",
+        "tags": " Promo, SQL, promo ",
+        "customer": {
+          "customer_id": "1",
+          "name": " Anna Kowalska ",
+          "country": " pl ",
+          "email": " ANNA@EXAMPLE.COM "
+        },
+        "items": [
+          {
+            "sku": " book ",
+            "quantity": "2",
+            "unit_price": "19,90"
+          },
+          {
+            "sku": "TEMPLATE",
+            "quantity": 1,
+            "unit_price": "10.00"
+          }
+        ]
+      },
+      "reason": "duplicate_id",
+      "detail": "Duplicated_id: 1001"
+    },
+    {
+      "record_number": 17,
+      "raw_order": {
+        "order_id": "001001",
+        "status": "paid",
+        "tags": "duplicate",
+        "customer": {
+          "customer_id": 1,
+          "name": "Anna Kowalska",
+          "country": "PL",
+          "email": "anna@example.com"
+        },
+        "items": [
+          {
+            "sku": "BOOK",
+            "quantity": 1,
+            "unit_price": "10"
+          }
+        ]
+      },
+      "reason": "duplicate_id",
+      "detail": "Duplicated_id: 1001"
+    }
+  ]
+}
+exit: 0

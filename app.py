@@ -329,6 +329,7 @@ def configure_logging(log_level: str):
     logging.basicConfig(
         level=log_level,
         format="%(asctime)s %(levelname)s %(name)s - %(message)s",
+        force=True,
     )
 
 
@@ -338,7 +339,6 @@ class PipelineConfig:
     countries: set
     high_value_grosze: int
     log_level: str
-    output_dir: Path
 
 
 def get_values(properties: dict, key: str) -> str:
@@ -383,14 +383,12 @@ def load_config(env_path: Path | None = None) -> PipelineConfig:
     countries = get_countries(raw_countries, allowed_countries)
     high_value_grosze = int(get_values(os.environ, "HIGH_VALUE_THRESHOLD_GROSZE"))
     log_level = get_values(os.environ, "LOG_LEVEL").upper()
-    output_dir = get_values(os.environ, "OUTPUT_DIR")
 
     return PipelineConfig(
         allowed_countries,
         countries,
         high_value_grosze,
         log_level,
-        env_path.parent / output_dir,
     )
 
 
@@ -947,14 +945,6 @@ def build_summary(
     return summary
 
 
-def save_summary(summary: dict, output_dir: Path) -> None:
-    output_path = output_dir / "orders_capstone_summary.json"
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    with output_path.open("w", encoding="utf-8") as file:
-        json.dump(summary, file, indent=2, ensure_ascii=False, allow_nan=False)
-
-
 def run_pipeline(raw_orders: list[dict], catalog: dict, config) -> dict:
     clean, rejected = transform_orders(raw_orders, catalog, config.allowed_countries)
     clean_obj_orders = build_orders_obj(clean)
@@ -963,6 +953,15 @@ def run_pipeline(raw_orders: list[dict], catalog: dict, config) -> dict:
     )
 
     return summary
+
+
+def summary_to_json(summary: dict) -> str:
+    return json.dumps(
+        summary,
+        indent=2,
+        ensure_ascii=False,
+        allow_nan=False,
+    )
 
 
 def main():
@@ -977,13 +976,12 @@ def main():
 
     try:
         summary = run_pipeline(raw_orders, PRODUCT_CATALOG, config)
-        save_summary(summary, config.output_dir)
-    except (TypeError, KeyError):
+        text = summary_to_json(summary)
+    except (TypeError, KeyError, ValueError):
         logger.exception("processing error")
         sys.exit(3)
 
-    for key, value in summary.items():
-        logger.info("%s", (key, value))
+    print(text)
 
 
 if __name__ == "__main__":

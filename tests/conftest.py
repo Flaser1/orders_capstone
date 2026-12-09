@@ -1,4 +1,6 @@
 import pytest
+from app import Order
+import logging
 
 
 @pytest.fixture
@@ -121,7 +123,6 @@ def valid_env(tmp_path):
             "HIGH_VALUE_THRESHOLD_GROSZE": "10000",
             "LOG_LEVEL": "WARNING",
             "ALLOWED_COUNTRIES": "PL,DE,FR,ES,UNKNOWN",
-            "OUTPUT_DIR": str(tmp_path / "out"),
         }
         values.update(overwrites)
         env_file = tmp_path / ".env"
@@ -146,6 +147,42 @@ def clean_config_env(monkeypatch):
         "HIGH_VALUE_THRESHOLD_GROSZE",
         "LOG_LEVEL",
         "ALLOWED_COUNTRIES",
-        "OUTPUT_DIR",
     ):
         monkeypatch.delenv(key, raising=False)
+
+
+@pytest.fixture
+def main_env(monkeypatch):
+    monkeypatch.setenv("REPORT_COUNTRIES", "PL,DE,UNKNOWN")
+    monkeypatch.setenv("HIGH_VALUE_THRESHOLD_GROSZE", "10000")
+    monkeypatch.setenv("LOG_LEVEL", "WARNING")
+    monkeypatch.setenv("ALLOWED_COUNTRIES", "PL,DE,FR,ES,UNKNOWN")
+
+
+@pytest.fixture
+def make_order():
+    def _make_order(**overrides):
+        data = {
+            "order_id": 1047,
+            "customer_id": 72,
+            "customer_name": "Stach Wazowski",
+            "email": "stachu.waza@gmail.com",
+            "country": "DE",
+            "status": "paid",
+            "items": [{"sku": "BOOK", "quantity": 1, "unit_price": "10"}],
+            "tags": ("promo", "sql"),
+        }
+        data.update(overrides)
+        return Order(**data)
+
+    return _make_order
+
+
+@pytest.fixture
+def restore_root_logger():
+    root = logging.getLogger()
+    old_level = root.level
+    old_handlers = root.handlers[:]
+    yield
+    root.handlers[:] = old_handlers
+    root.setLevel(old_level)

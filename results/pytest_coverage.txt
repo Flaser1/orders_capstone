@@ -1,0 +1,21 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /Users/barwad/PycharmProjects/orders_capstone
+configfile: pyproject.toml
+plugins: cov-7.1.0
+collected 88 items
+
+tests/test_app.py ...................................................... [ 61%]
+..................................                                       [100%]
+
+================================ tests coverage ================================
+______________ coverage: platform darwin, python 3.12.16-final-0 _______________
+
+Name     Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------
+app.py     383     11    126     10    96%   408, 410, 414, 419, 423, 427, 429, 433, 476, 537, 988
+----------------------------------------------------
+TOTAL      383     11    126     10    96%
+Required test coverage of 90% reached. Total coverage: 95.87%
+============================== 88 passed in 0.13s ==============================
+exit: 0
