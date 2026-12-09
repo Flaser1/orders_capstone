@@ -1,9 +1,14 @@
 from copy import deepcopy
+from pathlib import Path
 import pytest
+import json
 import subprocess
 import sys
+import logging
 from app import (
     parse_int,
+    parse_text,
+    parse_text_or_none,
     parse_money_grosze,
     normalize_quantity,
     normalize_status,
@@ -25,6 +30,11 @@ from app import (
     get_countries,
     summarize_by_country,
     selected_paid_orders,
+    summary_to_json,
+    summarize_by_tag,
+    summarize_by_product,
+    configure_logging,
+    get_allowed_countries,
 )
 
 
@@ -115,12 +125,12 @@ def test_valid_amount_parse_money_grosze():
     [0, True, 1001, "10000", 10.50],
     ids=["under", "bool", "over", "over_str", "wrong_type"],
 )
-def test_invalid_parse_quantity(quantity):
+def test_invalid_normalize_quantity(quantity):
     with pytest.raises(ValueError, match="quantity"):
         normalize_quantity(quantity)
 
 
-def test_valid_parse_quantity():
+def test_valid_normalize_quantity():
     valid = 1
     valid2 = 1000
     valid_str = "10"
@@ -137,12 +147,12 @@ def test_valid_parse_quantity():
 @pytest.mark.parametrize(
     "status", ["new", "", None], ids=["wrong status", "empty", "missing"]
 )
-def test_invalid_parse_status(status):
+def test_invalid_normalize_status(status):
     with pytest.raises(ValueError, match="status"):
         normalize_status(status)
 
 
-def test_valid_parse_status():
+def test_valid_normalize_status():
     paid = "Paid"
     cancelled = "CANCELLED"
     spaces_pending = "   pendIng    "
@@ -185,7 +195,7 @@ def test_invalid_normalize_email(email):
         normalize_email(email)
 
 
-def test_valid_normalize_event():
+def test_valid_normalize_email():
     missing = None
     empty = " "
     upper = "ANNA@GMAIL.COM"
@@ -353,7 +363,7 @@ def test_paid_unit_price_zero_increases_counter_and_creates_group_build_summary(
     assert summary["paid_by_country"]["PL"]["orders_count"] == 1
 
 
-def test_high_value_summary(raw_order, allowed_countries):
+def test_build_orders_obj_high_value(raw_order, allowed_countries):
     under = deepcopy(raw_order)
     under["order_id"] = 1001
     del under["items"][1]
@@ -512,51 +522,39 @@ def test_app(allowed_countries):
     ]
 
 
-def test_import_app_has_no_side_effects(tmp_path, monkeypatch):
-    output_dir = tmp_path / "out"
-    monkeypatch.setenv("OUTPUT_DIR", str(output_dir))
-
+def test_import_app_has_no_side_effects():
     result = subprocess.run(
         [sys.executable, "-c", "import app"],
         capture_output=True,
         text=True,
-        cwd="/Users/barwad/PycharmProjects/orders_capstone",
+        cwd=Path(__file__).resolve().parent.parent,
     )
 
     assert result.returncode == 0
     assert result.stdout == ""
     assert result.stderr == ""
-    assert not output_dir.exists()
 
 
-def test_main_success(tmp_path, monkeypatch):
-    monkeypatch.setenv("REPORT_COUNTRIES", "PL,DE,UNKNOWN")
-    monkeypatch.setenv("HIGH_VALUE_THRESHOLD_GROSZE", "10000")
-    monkeypatch.setenv("LOG_LEVEL", "WARNING")
-    monkeypatch.setenv("ALLOWED_COUNTRIES", "PL,DE,FR,ES,UNKNOWN")
-    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
-
+def test_main_success(main_env, capsys):
     main()
+    out = capsys.readouterr().out
+    summary = json.loads(out)
 
-    assert (tmp_path / "orders_capstone_summary.json").exists()
+    assert summary["valid_count"] == 9
+    assert summary["rejected_count"] == 13
 
 
-def test_main_config_error(monkeypatch):
+def test_main_config_error(monkeypatch, capsys):
     monkeypatch.setenv("ALLOWED_COUNTRIES", "")
 
     with pytest.raises(SystemExit) as exc:
         main()
 
     assert exc.value.code == 2
+    assert capsys.readouterr().out == ""
 
 
-def test_main_processing_error(tmp_path, monkeypatch):
-    monkeypatch.setenv("REPORT_COUNTRIES", "PL,DE,UNKNOWN")
-    monkeypatch.setenv("HIGH_VALUE_THRESHOLD_GROSZE", "10000")
-    monkeypatch.setenv("LOG_LEVEL", "WARNING")
-    monkeypatch.setenv("ALLOWED_COUNTRIES", "PL,DE,FR,ES,UNKNOWN")
-    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
-
+def test_main_processing_error(capsys, monkeypatch, main_env):
     def raise_error(*args, **kwargs):
         raise KeyError("missing field")
 
@@ -566,6 +564,7 @@ def test_main_processing_error(tmp_path, monkeypatch):
         main()
 
     assert exc.value.code == 3
+    assert capsys.readouterr().out == ""
 
 
 def test_run_pipeline_is_idempotent(valid_env):
@@ -601,3 +600,137 @@ def test_summarize_by_country_same_customer_id_and_country_counts_as_1_customer(
 
     assert summarized["PL"]["customers_count"] == 1
     assert summarized["PL"]["orders_count"] == 2
+
+
+def test_summary_to_json_nan(raw_order, allowed_countries):
+    clean, rejected = transform_orders([raw_order], PRODUCT_CATALOG, allowed_countries)
+    clean = build_orders_obj(clean)
+    summary = build_summary(clean, rejected, 10000, {"PL", "DE", "UNKNOWN"})
+    summary["selected_paid_revenue_grosze"] = float("nan")
+
+    with pytest.raises(ValueError):
+        summary_to_json(summary)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [None, 123, "", "  "],
+    ids=["missing", "wrong type", "empty", "empty spaces"],
+)
+def test_invalid_parse_text(text):
+    with pytest.raises(OrderValidationError, match="text"):
+        parse_text(text)
+
+
+def test_valid_parse_text():
+    text1 = parse_text("abc")
+    text2 = parse_text(" abc ")
+
+    assert text1 == "abc"
+    assert text2 == "abc"
+
+
+def test_valid_parse_text_or_none():
+    none = parse_text_or_none(None)
+    text1 = parse_text_or_none("abc")
+    text2 = parse_text_or_none(" abc ")
+
+    assert none is None
+    assert text1 == "abc"
+    assert text2 == " abc "
+
+
+@pytest.mark.parametrize("text", [123, True, []], ids=["int", "bool", "list"])
+def test_invalid_types_parse_text_or_none(text):
+    with pytest.raises(OrderValidationError, match="invalid_value"):
+        parse_text_or_none(text)
+
+
+def test_selected_paid_orders(make_order):
+    paid_pl = make_order(order_id=1, status="paid", country="PL")
+    paid_fr = make_order(order_id=2, status="paid", country="FR")
+    pending_pl = make_order(order_id=3, status="pending", country="PL")
+
+    result = selected_paid_orders([paid_pl, paid_fr, pending_pl], {"PL", "DE"})
+
+    assert [order.order_id for order in result] == [1]
+
+
+def test_summarize_by_product_same_sku_twice_in_one_order(make_order):
+    order = make_order(
+        order_id=1,
+        items=[
+            {
+                "sku": "BOOK",
+                "quantity": 2,
+                "unit_price_grosze": 1000,
+                "product_name": "Python Handbook",
+                "category": "book",
+                "line_total_grosze": 2000,
+            },
+            {
+                "sku": "BOOK",
+                "quantity": 1,
+                "unit_price_grosze": 1500,
+                "product_name": "Python Handbook",
+                "category": "book",
+                "line_total_grosze": 1500,
+            },
+        ],
+    )
+
+    result = summarize_by_product([order])
+
+    assert result["BOOK"] == {
+        "product_name": "Python Handbook",
+        "category": "book",
+        "orders_count": 1,
+        "units_sold": 3,
+        "revenue_grosze": 3500,
+    }
+
+
+def test_summarize_by_tag_counts_orders_per_tag(make_order):
+    orders = [
+        make_order(order_id=1, tags=("sql",)),
+        make_order(order_id=2, tags=("promo", "sql")),
+        make_order(order_id=3, tags=()),
+    ]
+
+    result = summarize_by_tag(orders)
+
+    assert result == {"promo": {"orders_count": 1}, "sql": {"orders_count": 2}}
+    assert list(result) == ["promo", "sql"]
+
+
+def test_configure_logging_sets_level(restore_root_logger):
+    configure_logging("DEBUG")
+
+    assert logging.getLogger().level == logging.DEBUG
+
+
+def test_configure_logging_unknown_level(restore_root_logger):
+    with pytest.raises(ValueError):
+        configure_logging("LOUD")
+
+
+def test_valid_get_allowed_countries():
+    valid1 = get_allowed_countries("PL,DE")
+    valid2 = get_allowed_countries("pl, de")
+    valid3 = get_allowed_countries("PL,pl")
+    valid4 = get_allowed_countries("UNKNOWN")
+
+    assert valid1 == {"PL", "DE"}
+    assert valid2 == {"PL", "DE"}
+    assert valid3 == {"PL"}
+    assert valid4 == {"UNKNOWN"}
+
+
+@pytest.mark.parametrize(
+    "countries",
+    ["PL,,DE", "PL,", "PL, ,DE", ""],
+    ids=["two sep", "empty right side", "empty left side", "empty"],
+)
+def test_invalid_get_allowed_countries(countries):
+    with pytest.raises(OrderValidationError, match="invalid_countries"):
+        get_allowed_countries(countries)
